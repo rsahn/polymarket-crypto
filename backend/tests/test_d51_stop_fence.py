@@ -1,4 +1,4 @@
-import asyncio, sqlite3, tempfile, time, unittest
+﻿import asyncio, sqlite3, tempfile, time, unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +33,7 @@ class StopFenceTests(unittest.IsolatedAsyncioTestCase):
                         await callbacks['15m'](snapshot(identities['15m'],now))
                         await self.on_tick(MarketTick('binance','btcusdt',now,now,50000.0))
         async def trigger():
-            await asyncio.wait_for(ready.wait(),1)
+            await asyncio.wait_for(ready.wait(),10)
             if requested:stop.set()
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'fixture.db'

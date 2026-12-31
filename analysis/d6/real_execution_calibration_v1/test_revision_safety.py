@@ -154,7 +154,7 @@ def test_root_waits_after_exception_until_custody_transfer(tmp_path):
         release=asyncio.Event()
         class S:
             tokens=('u','d');generation=1
-            def read(self):return {'available':True,'fresh':True,'book_synced':True,'generation':1}
+            def read(self):return {'available':True,'fresh':True,'book_synced':True,'connected':True,'generation':1}
             async def run(self,*,rest_seed_coro=None):await asyncio.Event().wait()
         class Channel:
             async def accept(self,r):

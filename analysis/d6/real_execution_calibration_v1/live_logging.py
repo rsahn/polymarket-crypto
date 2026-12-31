@@ -123,12 +123,13 @@ class LiveLog(RotatingLog):
                 if row.get('kind')=='SHADOW_SEALED':
                     from .core import digest
                     p=data['payload']
-                    if p.get('shadow')!=sealed_shadow or digest(p['shadow'])!=p.get('sha256'):return
+                    if p.get('shadow')!=sealed_shadow or digest(p['shadow'])!=p.get('sha256'):raise ValueError('NONCANONICAL_SHADOW')
                 size=len((encoded(data)+'\n').encode())
-                if sum(p.stat().st_size for p in self.directory.glob('*.log'))+size>self.max_bytes or shutil.disk_usage(self.directory).free<512*1024**2:return
-                try:super().write(data);self.total_bytes+=size
-                except BaseException:pass
-        except BaseException:pass
+                if sum(p.stat().st_size for p in self.directory.glob('*.log'))+size>self.max_bytes or shutil.disk_usage(self.directory).free<512*1024**2:raise OSError('LOG_STORAGE_LIMIT')
+                super().write(data);self.total_bytes+=size
+        except BaseException:
+            self.fault('LOG_WRITE_FAILURE')
+            raise
 
 class LoggedJournal(Journal):
     def __init__(self,path,experiment_id,log,**quota):
@@ -136,13 +137,17 @@ class LoggedJournal(Journal):
 
     @property
     def failed(self):
-        return getattr(self.log, 'failed', False)
+        return getattr(self, '_journal_failed', False)
+    @failed.setter
+    def failed(self, value):
+        self._journal_failed = value
     def project_shadow(self,shadow):
         from .log_schema import project,SHADOW
         return self.log.canonical_tree(project(shadow,SHADOW,self.log.public_tokens))
     def append(self,kind,payload):
         with self.lock:return self._logged_append(kind,payload)
     def _logged_append(self,kind,payload):
+        if self.failed:raise OSError('LOG_FAILED')
         # Journal is a log, not consensus. Never raise.
         if kind not in EVENTS:
             # Silently skip unreviewed events instead of raising
@@ -175,5 +180,5 @@ class LoggedJournal(Journal):
             row=super().append(kind,clean)
             self.log.write(row);return row
         except BaseException:
-            pass
-        return None
+            self.failed = True
+            raise

@@ -38,7 +38,7 @@ def test_complete_injected_composition_without_order_calls(tmp_path,stubborn):
         release=asyncio.Event()
         class Stream:
             tokens=('u','d');generation=1
-            def read(self):return {'available':True,'fresh':True,'book_synced':True,'generation':1}
+            def read(self):return {'available':True,'fresh':True,'book_synced':True,'connected':True,'generation':1}
             async def run(self,*,rest_seed_coro=None):
                 while not release.is_set():
                     try:await release.wait()

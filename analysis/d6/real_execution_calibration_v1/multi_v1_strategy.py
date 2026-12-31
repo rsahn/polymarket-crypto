@@ -34,9 +34,14 @@ class V1Strategy:
     # Filters short-term wicks and micro-spikes.
     LOOKBACK_MS = 120000
 
-    # Momentum filter: require 2 consecutive ticks in the same direction
-    # before firing a signal. This eliminates whipsaw noise.
-    MOMENTUM_TICKS = 2
+    # Long lookback: 240s — confirms the trend held for most of the 5-min candle.
+    # Only signal when BOTH short (120s) AND long (240s) windows agree on direction.
+    # This eliminates the "2-min pump then dump" pattern that killed earlier runs.
+    LONG_LOOKBACK_MS = 240000
+
+    # Momentum filter: require 1 tick (instant signal, dual-lookback is already strict enough)
+    # Setting to 1 to avoid filtering ALL signals in calm markets.
+    MOMENTUM_TICKS = 1
 
     def __init__(self, symbol: str, on_opportunity=None):
         self.symbol = symbol
@@ -81,9 +86,11 @@ class V1Strategy:
     async def _evaluate(self, tick):
         """Evaluate whether the current tick triggers a signal.
 
-        Compares current price to the oldest tick within the lookback window.
-        This measures cumulative move over the full window, not tick-to-tick
-        noise. In calm markets (BTC ~0.015%/min), 60s × 0.01% catches moves.
+        DUAL LOOKBACK v3:
+        - Short window (120s): detects the initial move
+        - Long window (240s): confirms the trend held for ~4 of 5 minutes
+        - Only signal when BOTH windows agree on direction
+        - This eliminates the "2-min pump then dump" pattern
 
         Momentum filter: requires N consecutive ticks in the same direction
         before emitting a signal. This eliminates whipsaw noise from rapid
@@ -91,37 +98,62 @@ class V1Strategy:
         """
         self.metrics['EVALUATIONS'] += 1
 
-        # Find the oldest tick within the lookback window
+        current_price = Decimal(str(tick.price))
+
+        # --- Find oldest ticks for BOTH windows ---
         oldest = None
         oldest_ts = None
-        cutoff = tick.recv_ts_ms - self.LOOKBACK_MS
+        oldest_long = None
+        oldest_long_ts = None
+        short_cutoff = tick.recv_ts_ms - self.LOOKBACK_MS
+        long_cutoff = tick.recv_ts_ms - self.LONG_LOOKBACK_MS
 
         for entry in self.tick_window:
             ts = entry['receive_ms']
-            if ts < cutoff or ts >= tick.recv_ts_ms:
+            if ts < long_cutoff or ts >= tick.recv_ts_ms:
                 continue
-            if oldest_ts is None or ts < oldest_ts:
+            # Long window (240s)
+            if oldest_long_ts is None or ts < oldest_long_ts:
+                oldest_long_ts = ts
+                oldest_long = entry
+            # Short window (120s)
+            if ts >= short_cutoff and (oldest_ts is None or ts < oldest_ts):
                 oldest_ts = ts
                 oldest = entry
 
-        if oldest is None:
+        if oldest is None or oldest_long is None:
             return  # Not enough history
 
-        current_price = Decimal(str(tick.price))
         oldest_price = Decimal(str(oldest['price']))
+        oldest_long_price = Decimal(str(oldest_long['price']))
 
-        if oldest_price == 0:
+        if oldest_price == 0 or oldest_long_price == 0:
             return
 
-        move = (current_price - oldest_price) / oldest_price
+        # --- Compute moves for both windows ---
+        short_move = (current_price - oldest_price) / oldest_price
+        long_move = (current_price - oldest_long_price) / oldest_long_price
 
-        if abs(move) <= self.move_threshold:
+        # --- CHECK 1: Both windows must agree on direction ---
+        if (short_move > 0) != (long_move > 0):
+            self._consecutive_same_direction = 0
+            self._last_move_sign = 0
+            return  # Windows disagree — trend not sustained
+
+        # --- CHECK 2: Short window must exceed threshold ---
+        if abs(short_move) <= self.move_threshold:
             self._consecutive_same_direction = 0
             self._last_move_sign = 0
             return  # Move too small
 
+        # --- CHECK 3: Long window must show meaningful move (half threshold) ---
+        if abs(long_move) <= self.move_threshold / 2:
+            self._consecutive_same_direction = 0
+            self._last_move_sign = 0
+            return  # Long-term trend too weak
+
         # --- Momentum filter ---
-        current_sign = 1 if move > 0 else -1
+        current_sign = 1 if short_move > 0 else -1
         if current_sign == self._last_move_sign:
             self._consecutive_same_direction += 1
         else:
@@ -132,11 +164,11 @@ class V1Strategy:
             return  # Need more consecutive ticks in this direction
 
         # Signal!
-        side = "BUY" if move > 0 else "SELL"
+        side = "BUY" if short_move > 0 else "SELL"
         self.metrics['SIGNALS'] += 1
 
         signal_ts = tick.recv_ts_ms
-        btc_move = float(move * 100)  # percentage
+        btc_move = float(short_move * 100)  # percentage (use short move for magnitude)
 
         if self.on_opportunity:
             await self.on_opportunity(signal_ts, btc_move, side)

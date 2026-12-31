@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Papier 5m — achats et refus</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0c1014;
+      --bg-2: #12181f;
+      --panel: #171e27;
+      --line: #2a3542;
+      --text: #e8eef4;
+      --muted: #8b9aab;
+      --buy: #3dcc8a;
+      --buy-dim: rgba(61, 204, 138, 0.12);
+      --skip: #e0a24a;
+      --skip-dim: rgba(224, 162, 74, 0.12);
+      --down: #ef7b7b;
+      --up: #6fd3a3;
+      --paper: #7eb6ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font: 14px/1.45 "Segoe UI", "IBM Plex Sans", sans-serif;
+      background:
+        radial-gradient(1200px 500px at 10% -10%, #1a2836 0%, transparent 55%),
+        radial-gradient(900px 400px at 100% 0%, #1b241c 0%, transparent 50%),
+        var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-start;
+      padding: 20px 24px 8px;
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); margin-top: 4px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .pill {
+      border: 1px solid var(--line);
+      background: var(--bg-2);
+      border-radius: 999px;
+      padding: 5px 10px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .pill strong { color: var(--text); font-weight: 650; }
+    .pill.live { border-color: #2f6b4d; color: var(--buy); }
+    .pill.paper { border-color: #35557a; color: var(--paper); }
+    main { padding: 8px 24px 28px; display: grid; gap: 14px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .kpi, .panel, .coin, .ticket {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+    }
+    .kpi { padding: 12px 14px; }
+    .kpi span, .label { display: block; color: var(--muted); font-size: 12px; }
+    .kpi strong { font-size: 22px; letter-spacing: -0.03em; }
+    .up { color: var(--up); }
+    .down { color: var(--down); }
+    .window {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 12px;
+      align-items: center;
+      padding: 12px 14px;
+      min-height: 0;
+    }
+    .bar {
+      height: 8px;
+      background: #24303c;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .bar > i {
+      display: block;
+      height: 100%;
+      width: 0;
+      background: linear-gradient(90deg, #4d8dff, #3dcc8a);
+    }
+    .split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .panel { padding: 14px; }
+    .panel.buy, .panel.skip { min-height: 420px; }
+    .panel.buy { border-color: #2b5a43; box-shadow: inset 0 0 0 1px rgba(61,204,138,0.08); }
+    .panel.skip { border-color: #5a4a2b; box-shadow: inset 0 0 0 1px rgba(224,162,74,0.08); }
+    .panel h2 {
+      margin: 0 0 4px;
+      font-size: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .count {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .hint { color: var(--muted); margin: 0 0 12px; font-size: 13px; }
+    .stack { display: grid; gap: 10px; }
+    .ticket, .coin { padding: 12px; }
+    .ticket { background: var(--buy-dim); border-color: #2d5b45; }
+    .ticket.loss { background: rgba(239,123,123,0.1); border-color: #6a3a3a; }
+    .ticket.open { background: rgba(126,182,255,0.1); border-color: #35557a; }
+    .coin { background: var(--skip-dim); }
+    .coin.ready { background: var(--buy-dim); border-color: #2d5b45; }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: baseline;
+    }
+    .sym { font-weight: 700; font-size: 16px; }
+    .badge {
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .badge.buy { background: #1d4a35; color: var(--buy); }
+    .badge.skip { background: #4a3a1d; color: var(--skip); }
+    .badge.open { background: #1d3554; color: var(--paper); }
+    .badge.win { background: #1d4a35; color: var(--buy); }
+    .badge.loss { background: #4a2424; color: var(--down); }
+    .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
+    .meters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .meter span { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+    .empty {
+      border: 1px dashed var(--line);
+      border-radius: 12px;
+      padding: 18px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .table-wrap { overflow-x: auto; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; }
+    .rule {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .rule b { color: var(--text); font-weight: 650; }
+    .panel.loss { border-color: #6a3a3a; box-shadow: inset 0 0 0 1px rgba(239,123,123,0.08); }
+    .loss-card {
+      background: rgba(239,123,123,0.08);
+      border: 1px solid #6a3a3a;
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+    .loss-card p { margin: 8px 0 0; color: #f3d7d7; }
+    .loss-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 1100px) {
+      .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .split, .window { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 760px) {
+      header, .pills { display: grid; }
+      .kpis, .split, .window, .meters, .loss-grid { grid-template-columns: 1fr; }
+      main, header { padding-left: 14px; padding-right: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Marchés 5 minutes — tableau papier</h1>
+      <div class="sub">BTC ETH SOL XRP DOGE. Règlement TWAP Chainlink 60 s. Aucun ordre réel.</div>
+    </div>
+    <div class="pills">
+      <div class="pill paper"><strong>PAPIER</strong> seulement</div>
+      <div class="pill live" id="live">en attente</div>
+      <div class="pill" id="clock">—</div>
+    </div>
+  </header>
+  <main>
+    <section class="kpis">
+      <div class="kpi"><span>Cash papier</span><strong id="cash">—</strong></div>
+      <div class="kpi"><span>PnL réalisé</span><strong id="pnl">—</strong></div>
+      <div class="kpi"><span>Réussite</span><strong id="hit">—</strong></div>
+      <div class="kpi"><span>Achats / réglés</span><strong id="fills">—</strong></div>
+      <div class="kpi"><span>Positions ouvertes</span><strong id="opens">—</strong></div>
+      <div class="kpi"><span>Erreurs réseau</span><strong id="errors">—</strong></div>
+    </section>
+    <section class="panel window">
+      <div>
+        <div class="label">Fenêtre en cours</div>
+        <div id="windowLabel">—</div>
+        <div class="bar" style="margin-top:8px"><i id="windowBar"></i></div>
+      </div>
+      <div class="rule" id="rule">—</div>
+    </section>
+    <section class="split">
+      <article class="panel buy">
+        <h2>Il achète <span class="count" id="buyCount">0</span></h2>
+        <p class="hint">Positions ouvertes, puis tickets déjà pris et réglés.</p>
+        <div class="stack" id="buyOpen"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Heure</th><th>Crypto</th><th>Camp</th><th>Détail</th><th>PnL</th></tr></thead>
+            <tbody id="buyRows"></tbody>
+          </table>
+        </div>
+      </article>
+      <article class="panel skip">
+        <h2>Il n’achète pas <span class="count" id="skipCount">0</span></h2>
+        <p class="hint">Chaque crypto refusée, avec la raison et l’écart au seuil.</p>
+        <div class="stack" id="skipList"></div>
+      </article>
+    </section>
+    <section class="panel loss">
+      <h2>Pertes <span class="count" id="lossCount">0</span></h2>
+      <p class="hint" id="lossHint">Chaque ticket réglé perdant, avec la raison de la perte.</p>
+      <div class="loss-grid" id="lossList"></div>
+    </section>
+  </main>
+  <script>
+    const money = (n) => n == null || Number.isNaN(Number(n)) ? "—" : Number(n).toFixed(2) + " $";
+    const pct = (n) => n == null ? "—" : (Number(n) * 100).toFixed(1) + " %";
+    const num = (n, d=1) => n == null ? "—" : Number(n).toFixed(d);
+    const REASONS = {
+      WINDOW: "Fenêtre trop tôt ou trop tard. Il attend 120 s et laisse au moins 8 s.",
+      LEAD: "Avance TWAP sous 8 bp. Le marché n’est pas assez décidé.",
+      ASK: "Le favori coûte plus de 80 cents. Trop cher pour l’edge.",
+      PROB: "Probabilité sous 70 %.",
+      EDGE: "Edge sous 5 points après frais.",
+      ALREADY_IN: "Déjà en position sur cette fenêtre.",
+      FILLED: "Achat papier effectué.",
+      STALE_TWAP: "TWAP trop vieux, plus de 30 s.",
+      WAITING_CHAINLINK: "Pas encore assez de points Chainlink.",
+      NO_BEAT: "Prix d’ouverture introuvable.",
+      NO_MARKET: "Marché fermé ou sans ordres.",
+      NO_TOKEN: "Jeton du camp introuvable.",
+      NO_FILL: "Carnet trop mince pour 15 $.",
+      CASH: "Cash papier insuffisant.",
+      MAX_OPEN: "Déjà 5 positions ouvertes.",
+      DAILY_LOSS: "Stop journalier de 75 $ atteint.",
+    };
+    function reasonText(code) {
+      if (!code) return "Pas de lecture.";
+      if (String(code).startsWith("ERROR")) return "Erreur réseau: " + code;
+      return REASONS[code] || code;
+    }
+    function when(ts) {
+      return ts ? new Date(ts * 1000).toLocaleTimeString() : "—";
+    }
+    function explainLoss(fill, settle) {
+      const side = settle.side || (fill && fill.side) || "—";
+      const other = side === "Up" ? "Down" : "Up";
+      const ask = fill && fill.ask;
+      const prob = fill && fill.prob;
+      const edge = fill && fill.edge;
+      const cost = settle.cost || (fill && fill.cost) || 15;
+      const lines = [];
+      lines.push("On a acheté " + (settle.crypto || "") + " " + side +
+        (ask == null ? "" : " à " + num(ask, 3)) + ", pour " + money(cost) + ".");
+      lines.push("Le TWAP Chainlink de clôture a donné " + (settle.winner || other) +
+        ". Les parts valent 0, donc la perte est la mise: " + money(settle.pnl) + ".");
+      if (prob != null) {
+        lines.push("Le modèle donnait " + (prob * 100).toFixed(1) + " % à " + side +
+          (edge == null ? "." : ", avec un edge affiché de " + (edge * 100).toFixed(1) + " points."));
+      }
+      if (ask != null && prob != null && prob - ask >= 0.15) {
+        lines.push("Le carnet n'était pas d'accord: il ne payait que " + (ask * 100).toFixed(0) +
+          " cents, alors que le modèle voyait " + (prob * 100).toFixed(0) +
+          " %. Cette confiance trop haute a déclenché l'achat, puis le TWAP a fini de l'autre côté.");
+      } else if (ask != null) {
+        lines.push("L'avance TWAP vue à l'entrée s'est retournée avant le règlement des 60 dernières secondes.");
+      }
+      if (ask != null && ask > 0) {
+        const winPay = cost * (1 / ask - 1);
+        lines.push("À ce prix, un gain n'aurait rapporté qu'environ " + money(winPay) +
+          ". Une perte de " + money(Math.abs(settle.pnl)) + " efface plusieurs gains.");
+      }
+      return lines.join(" ");
+    }
+    function lossesFrom(events) {
+      const fills = {};
+      const losses = [];
+      events.forEach(e => {
+        if (e.kind === "FILL" && e.slug) fills[e.slug + ":" + (e.side || "")] = e;
+        if (e.kind === "SETTLE" && e.pnl != null && e.pnl < 0) {
+          losses.push({ settle: e, fill: fills[e.slug + ":" + (e.side || "")] || null });
+        }
+      });
+      return losses.reverse();
+    }
+    function ticketHtml(item, kind) {
+      const sideClass = item.side === "Down" ? "down" : "up";
+      const badge = kind === "open" ? "open" : (item.pnl >= 0 ? "win" : "loss");
+      const label = kind === "open" ? "OUVERT" : (item.pnl >= 0 ? "GAGNÉ" : "PERDU");
+      const cls = kind === "open" ? "ticket open" : (item.pnl >= 0 ? "ticket" : "ticket loss");
+      const detail = kind === "open"
+        ? "ask " + num(item.ask, 3) + " · lead " + num(item.lead_bps, 1) + " bp · proba " + pct(item.prob)
+        : "gagnant " + (item.winner || "—") + " · mise " + money(item.cost);
+      return `<div class="${cls}">
+        <div class="row"><div class="sym">${item.crypto || "—"} <span class="${sideClass}">${item.side || ""}</span></div>
+        <span class="badge ${badge}">${label}</span></div>
+        <div class="meta">${detail}<br>${item.slug || ""}</div>
+      </div>`;
+    }
+    function coinHtml(row, rule) {
+      const buying = row.reason === "FILLED" || row.reason === "ALREADY_IN";
+      const lead = Math.abs(row.lead_bps || 0);
+      const leadNeed = rule.lead_bps || 8;
+      const ask = row.ask;
+      const askMax = rule.max_ask || 0.8;
+      const side = row.side || ((row.lead_bps || 0) >= 0 ? "Up" : "Down");
+      return `<div class="coin ${buying ? "ready" : ""}">
+        <div class="row">
+          <div class="sym">${row.symbol} <span class="${side === "Down" ? "down" : "up"}">${row.side || ""}</span></div>
+          <span class="badge ${buying ? "buy" : "skip"}">${row.reason || "—"}</span>
+        </div>
+        <div class="meta">${reasonText(row.reason)}</div>
+        <div class="meters">
+          <div class="meter"><span><b>Lead</b><b>${num(row.lead_bps, 1)} / ${leadNeed} bp</b></span>
+            <div class="bar"><i style="width:${Math.min(100, lead / leadNeed * 100)}%"></i></div></div>
+          <div class="meter"><span><b>Ask</b><b>${ask == null ? "—" : num(ask, 3)} / ${askMax}</b></span>
+            <div class="bar"><i style="width:${ask == null ? 0 : Math.min(100, ask / askMax * 100)}%"></i></div></div>
+        </div>
+        <div class="meta">âge ${num(row.age, 0)} s · reste ${num(row.remaining, 0)} s · P(Up) ${pct(row.p_up)} · TWAP ${num(row.twap, 4)}</div>
+      </div>`;
+    }
+    async function refresh() {
+      const status = await fetch("/api/status").then(r => r.json());
+      const events = await fetch("/api/events").then(r => r.json());
+      const rule = status.rule || {};
+      const cryptos = status.cryptos || [];
+      const scout = status.scout || cryptos[0] || {};
+      const settled = status.settled || 0;
+      const wins = status.wins || 0;
+      document.getElementById("cash").textContent = money(status.cash);
+      const pnl = document.getElementById("pnl");
+      pnl.textContent = money(status.realized_pnl);
+      pnl.className = (status.realized_pnl || 0) >= 0 ? "up" : "down";
+      document.getElementById("hit").textContent = settled ? ((wins / settled) * 100).toFixed(1) + " %" : "—";
+      document.getElementById("fills").textContent = (status.fills || 0) + " / " + settled;
+      document.getElementById("opens").textContent = String((status.open || []).length);
+      document.getElementById("errors").textContent = String(status.errors || 0);
+      const age = scout.age || 0;
+      document.getElementById("windowLabel").textContent =
+        (status.slug || "—") + " · âge " + num(age, 0) + " s · reste " + num(scout.remaining, 0) + " s";
+      document.getElementById("windowBar").style.width = Math.max(0, Math.min(100, age / 300 * 100)) + "%";
+      document.getElementById("rule").innerHTML =
+        `<span>âge ≥ <b>${rule.age_min || 120}s</b></span>` +
+        `<span>lead ≥ <b>${rule.lead_bps || 8} bp</b></span>` +
+        `<span>ask ≤ <b>${rule.max_ask || 0.8}</b></span>` +
+        `<span>proba ≥ <b>${rule.min_prob || 0.7}</b></span>` +
+        `<span>edge ≥ <b>${rule.min_edge || 0.05}</b></span>` +
+        `<span>mise <b>${rule.stake || 15} $</b></span>`;
+      const stale = !status.heartbeat || (Date.now() / 1000 - status.heartbeat) > 20;
+      document.getElementById("live").textContent = stale ? "heartbeat lent" : ((status.status || "RUNNING") + " · " + (status.mode || "paper"));
+      document.getElementById("clock").textContent = status.heartbeat ? when(status.heartbeat) : "—";
+
+      const open = status.open || [];
+      const buysNow = cryptos.filter(r => r.reason === "FILLED" || r.reason === "ALREADY_IN");
+      const skips = cryptos.filter(r => r.reason !== "FILLED" && r.reason !== "ALREADY_IN");
+      document.getElementById("buyCount").textContent = (open.length + buysNow.length) + " en cours · " + settled + " réglés";
+      document.getElementById("skipCount").textContent = skips.length + " / " + cryptos.length;
+      document.getElementById("buyOpen").innerHTML = open.length
+        ? open.map(p => ticketHtml(p, "open")).join("")
+        : `<div class="empty">Aucun achat ouvert sur cette fenêtre.</div>`;
+      document.getElementById("skipList").innerHTML = skips.length
+        ? skips.map(r => coinHtml(r, rule)).join("")
+        : `<div class="empty">Toutes les cryptos lues sont en position ou viennent d’acheter.</div>`;
+
+      const losses = lossesFrom(events);
+      const lossSum = losses.reduce((sum, item) => sum + Number(item.settle.pnl || 0), 0);
+      document.getElementById("lossCount").textContent =
+        losses.length + (losses.length ? " · " + money(lossSum) : "");
+      document.getElementById("lossHint").textContent = losses.length
+        ? "Le modèle était plus sûr que le carnet, puis le TWAP de clôture est parti de l'autre côté."
+        : "Aucune perte réglée pour l'instant.";
+      document.getElementById("lossList").innerHTML = losses.length
+        ? losses.map(item => {
+            const s = item.settle;
+            const f = item.fill || {};
+            return `<article class="loss-card">
+              <div class="row">
+                <div class="sym">${s.crypto || "—"} <span class="down">${s.side || ""}</span></div>
+                <span class="badge loss">${money(s.pnl)}</span>
+              </div>
+              <div class="meta">${when(s.at)} · acheté ${s.side || ""} · gagnant ${s.winner || "—"} · ask ${num(f.ask, 3)} · proba ${pct(f.prob)}</div>
+              <p>${explainLoss(item.fill, s)}</p>
+            </article>`;
+          }).join("")
+        : `<div class="empty">Pas encore de perte sur ce run.</div>`;
+
+      const rows = events.filter(e => e.kind === "FILL" || e.kind === "SETTLE").slice(-24).reverse();
+      document.getElementById("buyRows").innerHTML = rows.map(e => {
+        const detail = e.kind === "FILL"
+          ? "achat " + num(e.ask, 3) + " · " + money(e.cost)
+          : "réglé " + (e.winner || "") + " · " + money(e.pnl);
+        const pnlText = e.pnl == null ? "" : money(e.pnl);
+        const pnlClass = e.pnl == null ? "" : (e.pnl >= 0 ? "up" : "down");
+        return `<tr><td>${when(e.at)}</td><td>${e.crypto || ""}</td><td>${e.side || e.kind}</td><td>${detail}</td><td class="${pnlClass}">${pnlText}</td></tr>`;
+      }).join("") || `<tr><td colspan="5" class="meta">Pas encore d’achat papier.</td></tr>`;
+    }
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

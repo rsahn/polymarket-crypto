@@ -271,7 +271,7 @@ class StreamBook(BookStateSource):
                             for event in values if isinstance(values,list) else [values]:
                                 try:self.ingest(event,wire_received_ms=wire_received_ms)
                                 except ValueError:
-                                    if self.failure not in {'EMPTY_BOOK','CROSSED_BOOK','STALE_WIRE_EVENT','STALE_BOOK','BOOK_REGRESSION'}:raise
+                                    if self.failure not in {'EMPTY_BOOK','CROSSED_BOOK','STALE_WIRE_EVENT','STALE_BOOK'}:raise
                                     # Remain connected but unusable pending full resync.
                                     continue
                     finally:

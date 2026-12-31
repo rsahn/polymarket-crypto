@@ -54,3 +54,26 @@ Thumbs.db
 *.db
 *.db-wal
 *.db-shm
+
+# Runtime journals, paper state, and local probe output
+runtime/
+
+# Sensitive scan/debug scripts (may contain wallet addresses)
+check_*.py
+_check_*.py
+_probe_*.py
+
+# Generated proof/inventory files (contain on-chain data)
+D6_POST_*.json
+GENESIS_READINESS_*.json
+COLLATERAL_INVENTORY_*.json
+D6_INVENTORY_*.json
+
+# Analysis temporary artifacts
+analysis/*.json
+analysis/*.txt
+!analysis/**/*.py
+analysis/**/_check_*.py
+
+# Backtest scripts (local only)
+*backtest*.py

@@ -52,6 +52,7 @@ class Coordinator:
   try:
    if self.ledger.stop:return
    if tick.event_ts_ms is None or tick.recv_ts_ms is None:return
+   if not 0<=tick.event_ts_ms<=tick.recv_ts_ms<=self.clock():self.ledger.halt('BTC_CLOCK_INVALID');return
    if self.last_receive is not None and tick.recv_ts_ms<self.last_receive:self.ledger.halt('BTC_RECEIVE_REGRESSION');return
    self.last_receive=tick.recv_ts_ms;self.last_tick_source=tick.event_ts_ms
    self._btc_recovery_required=False
@@ -62,8 +63,12 @@ class Coordinator:
     diag=self.v1.get('diagnostics',lambda:{})().get('metrics',{}) if callable(self.v1.get('diagnostics')) else {}
     self.ledger.emit('BTC_HEALTH',{'tick_window':len(self.tick_window),'last_price':tick.price,'last_source_ms':tick.event_ts_ms,'last_recv_ms':tick.recv_ts_ms,**diag})
    await self.v1['on_btc'](tick)
-  except BaseException:
-   pass  # Never let a tick crash the collector
+  except asyncio.CancelledError:
+   raise
+  except Exception as exc:
+   capture_incident(self.ledger,exc,'BTC_PROCESSING')
+   self.ledger.halt('BTC_PROCESSING_FATAL',{'exception_type':type(exc).__name__})
+   raise
  def guard(self,entry=True):
   verify()
   if entry and shutil.disk_usage(self.ledger.journal.path.parent).free<512*1024**2:self.ledger.halt('DISK_LOW')
@@ -71,16 +76,13 @@ class Coordinator:
   self.arm.check(self.ledger.journal.experiment_id,entry)
   if self.kill_path.exists() and not self.ledger.stop:self.ledger.halt('MANUAL_KILL')
   if entry and (self.ledger.stop or self.ledger.stop_new_entries):raise ValueError('STOP_NEW_ENTRIES')
-  # POST_RECONNECT_FRESH_GUARD: after WS reconnect, verify book freshness
-  # and reconciliation state synchronously before allowing entries.
-  # Account monitor runs independently and will set reconciled via on_status.
-  # WS may reconnect/disconnect frequently; don't block entries on transient WS drops.
-  # recover_entries() verifies account reconciliation independently, and book()/send()
-  # validate actual book data at trade time. REST fallback provides books when WS is down.
   if entry and not self._post_reconnect_verified:
-   self._post_reconnect_verified=True
    self._reconnect_attempt+=1
-   self.ledger.emit('WS_RECONNECTED',{'generation':-1,'rest_seeded_tokens':[],'state':'REST_FALLBACK'})
+   stream=getattr(self.book_source,'stream',None)
+   observation=stream.read() if stream else {}
+   if not self.ledger.reconciled or not all(observation.get(k) for k in ('available','fresh','book_synced','connected')):
+    raise ValueError('POST_RECONNECT_FRESH_GUARD')
+   self._post_reconnect_verified=True
  def book(self,b):
   if not b.get('valid') or not b.get('market') or not b.get('token') or not b.get('book_state_id'):raise ValueError('BOOK_OR_WS_INVALID')
   if not 0<=b['source_ms']<=b['receive_ms']<=self.clock() or self.clock()-b['source_ms']>1000:raise ValueError('BOOK_CLOCK_INVALID')
@@ -201,65 +203,33 @@ class Coordinator:
   if kind=='BTC_CONNECTED':
    self.ledger.emit('BTC_CONNECTED',{'status':'connected'});return
   if kind=='WS_DISCONNECT':
+   self.ledger.stop_new_entries=True
    # Don't block entries on WS drop — REST API can serve books
    self._post_reconnect_verified=False
-   self.ledger.emit('WS_DISCONNECT',{'generation':self.book_source.stream.generation if hasattr(self.book_source,'stream') else None})
+   self.ledger.emit('WS_DISCONNECT',{'generation':getattr(getattr(self.book_source,'stream',None),'generation',None)})
   elif kind=='WS_RECONNECTING':
-   self.ledger.emit('WS_RECONNECTING',{'generation':self.book_source.stream.generation if hasattr(self.book_source,'stream') else None,'attempt':getattr(self,'_reconnect_attempt',0)})
+   self.ledger.emit('WS_RECONNECTING',{'generation':getattr(getattr(self.book_source,'stream',None),'generation',None),'attempt':getattr(self,'_reconnect_attempt',0)})
   elif kind=='WS_RECONNECTED':
    self._post_reconnect_verified=False
-   self.ledger.emit('WS_RECONNECTED',{'generation':self.book_source.stream.generation if hasattr(self.book_source,'stream') else None,'rest_seeded_tokens':list(self.book_source.stream.tokens) if hasattr(self.book_source,'stream') else [],'state':'PENDING_FRESH_GUARD'})
+   self.ledger.emit('WS_RECONNECTED',{'generation':getattr(getattr(self.book_source,'stream',None),'generation',None),'rest_seeded_tokens':list(getattr(getattr(self.book_source,'stream',None),'tokens',())),'state':'PENDING_FRESH_GUARD'})
   elif kind in ('UNKNOWN_ORDER','UNKNOWN_FILL','UNKNOWN_POSITION','ACCOUNT_MISMATCH','LEDGER_MISMATCH','UNCAUGHT_EXCEPTION'):self.ledger.halt(kind)
  async def recover_entries(self):
-  """Recover after WS/API disruption. If account is already reconciled,
-  books are optional — they'll be fetched lazily at next opportunity.
-  Falls back to REST API when WS book is unavailable."""
+  """Requalify account and both outcome books before reopening entries."""
   l=self.ledger
-  # Stale BTC ticks should not prevent account recovery — opportunity timing is local.
-  if l.stop or self.busy or l.active is not None or any(l.positions.values()) or self.v1['errors']:return False
-  # If account already reconciled, we're good — books are fetched at trade time
-  if l.reconciled:
-   l.emit('RECOVERY_COMPLETE',{'cleared_transient_errors':False,'remaining_v1_errors':[]})
-   self._post_reconnect_verified=True;l.stop_new_entries=False
-   return True
-  # Need to reconcile first
+  if l.stop or self.busy or l.active is not None or any(l.positions.values()) or self.v1['errors'] or self._btc_recovery_required:return False
   try:
    observation=await self.account_source.snapshot()
    if not l.reconcile(observation,self.clock()):return False
+   for side in ('UP','DOWN'):
+    self.book(await self.book_source.current(side))
   except Exception as exc:
-   if hasattr(l,'journal_failure'):pass
-   if transient_availability(exc):
-    return False
+   l.stop_new_entries=True;l.reconciled=False
+   if transient_availability(exc):return False
    raise
   l.emit('RECOVERY_COMPLETE',{'cleared_transient_errors':False,'remaining_v1_errors':[]})
   self._post_reconnect_verified=True;l.stop_new_entries=False
   return True
 
- async def _rest_book_fallback(self):
-  """Fetch both UP/DOWN books from REST API when WS is disconnected."""
-  from polymarket import AsyncPublicClient
-  rest=AsyncPublicClient()
-  token_up=self.book_source.stream.expected_tokens[0]
-  token_down=self.book_source.stream.expected_tokens[1]
-  market=self.book_source.stream.condition
-  now=self.clock()
-  books=[]
-  for tid,label in [(token_up,'UP'),(token_down,'DOWN')]:
-   ob=await rest.get_order_book(token_id=tid)
-   if not ob or not ob.bids or not ob.asks:
-    raise ValueError('EMPTY_OR_CROSSED_BOOK')
-   bids=[(float(b.price),float(b.size)) for b in ob.bids]
-   asks=[(float(a.price),float(a.size)) for a in ob.asks]
-   books.append(dict(
-    valid=True,ws_healthy=False,
-    market=market,token=tid,
-    book_state_id=hashlib.sha256(f'{market}:REST:{tid}:{now}'.encode()).hexdigest(),
-    source_ms=now,receive_ms=now,
-    asks=[(Decimal(str(p)),Decimal(str(q))) for p,q in asks],
-    bids=[(Decimal(str(p)),Decimal(str(q))) for p,q in bids],
-    generation=-1,
-   ))
-  return books
  async def monitor_account(self):
   """Resilient monitor: retry on transient SDK failures instead of halting immediately.
   Exponential backoff on transient failures to avoid rate-limiting the API.
@@ -282,9 +252,7 @@ class Coordinator:
     capture_incident(self.ledger,exc,'ACCOUNT_MONITOR')
     if hasattr(self.ledger,'journal_failure'):pass
     if transient_availability(exc):
-     # Account already reconciled → don't block entries on transient read failure
-     if not self.ledger.reconciled:
-      self.ledger.stop_new_entries=True
+     self.ledger.stop_new_entries=True;self.ledger.reconciled=False
     else:
      self.ledger.stop_new_entries=True;self.ledger.reconciled=False
      self.ledger.halt('ACCOUNT_MONITOR_FATAL',{'exception_type':type(exc).__name__})
@@ -307,4 +275,4 @@ class Coordinator:
     if failures>=10:
      self.ledger.halt('ACCOUNT_MONITOR_FAILURE',{'exception_type':type(exc).__name__,'message':msg_safe,'component':component,'failures':failures,'reason':'10 consecutive failures'})
    if failures==0:
-    await self.sleep(5)
+    await self.sleep(1)

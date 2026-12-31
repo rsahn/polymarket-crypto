@@ -50,7 +50,7 @@ class ResolutionChecker:
             p0, p1 = float(prices[0]), float(prices[1])
             # Resolved if officially closed OR if prices are strongly directional (>0.9 or <0.1)
             # Chainlink TWAP markets resolve immediately after end date
-            if closed or p0 > 0.9 or p1 > 0.9 or p0 < 0.1 or p1 < 0.1:
+            if closed and (p0, p1) in ((1.0, 0.0), (0.0, 1.0)) and m.get("conditionId") == condition_id:
                 return p0, p1
             return None, None
         except Exception:
@@ -198,7 +198,7 @@ class Simulator:
             f"  Starting cash:  ${float(self.starting_cash):.2f}\n"
             f"  Current cash:   ${float(self.cash):.2f}\n"
             f"  Total PnL:      ${float(self.total_pnl):.2f}\n"
-            f"  Total value:    ${float(self.cash + self.total_pnl):.2f}\n"
+            f"  Total value:    ${float(self.cash + sum((p.cost for p in self.positions if not p.resolved), Decimal("0"))):.2f}\n"
             f"  Trades:         {self.total_trades}\n"
             f"  Wins:           {self.wins}\n"
             f"  Losses:         {self.losses}\n"

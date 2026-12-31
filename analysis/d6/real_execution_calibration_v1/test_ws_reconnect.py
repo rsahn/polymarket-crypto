@@ -355,15 +355,21 @@ async def test_book_adapter_state_machine():
                               clock=clock)
 
     # Phase 1 : INITIALIZING → SYNCHRONIZED (stream déjà prêt)
+    async def wait_state(expected):
+        async def poll():
+            while adapter.state != expected:
+                await asyncio.sleep(.001)
+        await asyncio.wait_for(poll(), timeout=1)
+
     run_task = asyncio.create_task(adapter.run(on_status, initial_timeout=5))
-    await asyncio.sleep(0.02)
+    await wait_state('SYNCHRONIZED')
     assert adapter.state == 'SYNCHRONIZED', f"état: {adapter.state}"
     assert 'WS_RECONNECTED' in status_events, f"events: {status_events}"
 
     # Phase 2 : SYNCHRONIZED → DEGRADED (simule déconnexion)
     stream.disconnect()
     stream.books = {}
-    await asyncio.sleep(0.02)
+    await wait_state('DEGRADED')
     assert adapter.state == 'DEGRADED', f"état: {adapter.state}"
     assert 'WS_DISCONNECT' in status_events
 
@@ -371,7 +377,7 @@ async def test_book_adapter_state_machine():
     stream.connected_generation()
     stream.update('t1', [('.51', '100')], [('.52', '100')], clock(), stream.generation)
     stream.update('t2', [('.49', '100')], [('.50', '100')], clock(), stream.generation)
-    await asyncio.sleep(0.02)
+    await wait_state('SYNCHRONIZED')
     assert adapter.state == 'SYNCHRONIZED', f"état: {adapter.state}"
     assert 'WS_RECONNECTING' in status_events
     assert 'WS_RECONNECTED' in status_events

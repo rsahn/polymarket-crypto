@@ -54,7 +54,7 @@ def validate_signed(s,*,token,side,amount,price,shares,maker,signer):
  m,t=Decimal(s.maker_amount)/1000000,Decimal(s.taker_amount)/1000000
  p=dec(price)
  if side=='BUY':
-  if m>25 or m>dec(amount) or m > p*t + Decimal('0.001'):raise ValueError('SIGNED_ENTRY_CAP_OR_PRICE')
+  if m>25 or m>dec(amount) or m > p*t:raise ValueError('SIGNED_ENTRY_CAP_OR_PRICE')
  else:
   if m>dec(shares) or t<p*m:raise ValueError('SIGNED_EXIT_CAP_OR_PRICE')
  return {'requested_notional':str(m if side=='BUY' else t),'requested_shares':str(t if side=='BUY' else m),'limit_price':str(p),'side':side,'token':str(token),'order_type':'FAK'}

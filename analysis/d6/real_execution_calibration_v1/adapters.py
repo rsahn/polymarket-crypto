@@ -123,47 +123,15 @@ class BookAdapter:
     async def snapshot(self,token):
         if token not in self.tokens.values():raise ValueError('BOOK_TOKEN')
         s=self.stream.read();b=s.get('books',{}).get(token)
-        # Try WS first; fall back to REST if WS unavailable
         if not b or not (s.get('available') is True and s.get('book_synced') is True):
-            return await self._rest_snapshot(token)
+            raise ValueError('BOOK_IDENTITY_OR_MISSING')
         source=b['observed_ms'];receive=b.get('receive_ms')
-        valid=s.get('available') is True and s.get('book_synced') is True
         if type(source) is not int or type(receive) is not int or not 0<=source<=receive<=self.clock() or self.clock()-receive>1000:
-            return await self._rest_snapshot(token)
-        if not b.get('book_state_id'):
-            return await self._rest_snapshot(token)
-        return copy.deepcopy(dict(valid=valid,ws_healthy=valid and s.get('connected') is True,
+            raise ValueError('BOOK_CLOCK_INVALID')
+        if not b.get('book_state_id'):raise ValueError('BOOK_CAUSAL_CLOCK_UNPROVEN')
+        return copy.deepcopy(dict(valid=True,ws_healthy=s.get('connected') is True,
             market=self.market,token=token,book_state_id=b['book_state_id'],source_ms=source,
             receive_ms=receive,asks=b['asks'],bids=b['bids'],generation=s['generation']))
-
-    async def _rest_snapshot(self,token):
-        """Fallback: fetch book from REST API when WS is unavailable."""
-        rest = await self._get_rest()
-        now=self.clock()
-        # Retry 3x with backoff for transient transport errors
-        last_exc = None
-        for attempt in range(3):
-            try:
-                ob=await rest.get_order_book(token_id=token)
-                if not ob or (not ob.bids and not ob.asks):
-                    raise ValueError('EMPTY_OR_CROSSED_BOOK')
-                from decimal import Decimal
-                bids=[(Decimal(str(b.price)),Decimal(str(b.size))) for b in ob.bids]
-                asks=[(Decimal(str(a.price)),Decimal(str(a.size))) for a in ob.asks]
-                import hashlib
-                return copy.deepcopy(dict(
-                    valid=True,ws_healthy=False,
-                    market=self.market,token=token,
-                    book_state_id=hashlib.sha256(f'{self.market}:REST:{token}:{now}'.encode()).hexdigest(),
-                    source_ms=now,receive_ms=now,
-                    asks=asks,bids=bids,generation=-1,
-                ))
-            except Exception as e:
-                last_exc = e
-                if attempt < 2:
-                    await asyncio.sleep(2.0 * (attempt + 1))  # 2s, 4s backoff
-                    continue
-                raise ValueError(f'BOOK_FAILED:{type(last_exc).__name__}:{last_exc}') from last_exc
 
     async def wait_ready(self,timeout=5):
         await asyncio.wait_for(self.ready.wait(),timeout)
@@ -175,55 +143,26 @@ class BookAdapter:
         task=asyncio.create_task(self.stream.run(rest_seed_coro=self.rest_seed))
         started=time.monotonic()
         self.owned_tasks.add(task);task.add_done_callback(self.owned_tasks.discard)
-        # Debounce thresholds: require sustained state for N seconds before firing events
-        UNHEALTHY_DEBOUNCE=2.0  # seconds of sustained unavailability before WS_DISCONNECT
-        HEALTHY_DEBOUNCE=1.0   # seconds of sustained availability before WS_RECONNECTED
         try:
-            healthy_start=None;unhealthy_start=None
-            while True:
-                # If WS task died permanently, rely on REST fallback — never crash.
-                if task.done():
-                    if not task.cancelled():
-                        try:task.result()
-                        except Exception:pass
-                    if self.state=='SYNCHRONIZED':
-                        self.state='DEGRADED';on_status('WS_DISCONNECT')
-                    # Re-create WS task for next attempt
-                    if not self.clock()>=self.stream.expiry:
-                        task=asyncio.create_task(self.stream.run(rest_seed_coro=self.rest_seed))
-                        self.owned_tasks.add(task);task.add_done_callback(self.owned_tasks.discard)
-                        started=time.monotonic()
+            while not task.done():
                 healthy=self.stream.read().get('available') is True
-                now=time.monotonic()
-                if healthy:
-                    unhealthy_start=None
-                    if self.state in ('INITIALIZING','DEGRADED','RESYNCHRONIZING'):
-                        if healthy_start is None:healthy_start=now
-                        elif now-healthy_start>=HEALTHY_DEBOUNCE:
-                            healthy_start=None
-                            if self.state=='INITIALIZING':
-                                self.state='SYNCHRONIZED';self.ready.set();on_status('WS_RECONNECTED')
-                            elif self.state=='DEGRADED':
-                                self.state='RESYNCHRONIZING';on_status('WS_RECONNECTING')
-                            else:
-                                self.state='SYNCHRONIZED';self.ready.set();on_status('WS_RECONNECTED')
-                else:
-                    healthy_start=None
-                    if self.state=='INITIALIZING':
-                        if time.monotonic()-started>initial_timeout:
-                            # Timeout on initial sync — continue with REST fallback
-                            self.state='DEGRADED'
-                    elif self.state=='SYNCHRONIZED':
-                        if unhealthy_start is None:unhealthy_start=now
-                        elif now-unhealthy_start>=UNHEALTHY_DEBOUNCE:
-                            unhealthy_start=None;self.state='DEGRADED';on_status('WS_DISCONNECT')
-                    elif self.state=='RESYNCHRONIZING':
-                        if unhealthy_start is None:unhealthy_start=now
-                        elif now-unhealthy_start>=UNHEALTHY_DEBOUNCE:
-                            unhealthy_start=None;self.state='DEGRADED'
-                await asyncio.sleep(.2)
+                if self.state=='INITIALIZING':
+                    if healthy:
+                        self.state='SYNCHRONIZED';self.ready.set();on_status('WS_RECONNECTED')
+                    elif time.monotonic()-started>=initial_timeout:
+                        raise TimeoutError('BOOK_INITIAL_SYNC_TIMEOUT')
+                elif not healthy:
+                    if self.state!='DEGRADED':
+                        self.state='DEGRADED';self.ready.clear();on_status('WS_DISCONNECT')
+                elif self.state=='DEGRADED':
+                    self.state='RESYNCHRONIZING';on_status('WS_RECONNECTING')
+                elif self.state=='RESYNCHRONIZING':
+                    self.state='SYNCHRONIZED';self.ready.set();on_status('WS_RECONNECTED')
+                await asyncio.sleep(.01)
+            await task
+            raise ValueError('BOOK_STREAM_ENDED')
         finally:
-            self.state='DEGRADED';on_status('WS_DISCONNECT');task.cancel()
+            self.state='DEGRADED';self.ready.clear();on_status('WS_DISCONNECT');task.cancel()
             await asyncio.wait({task},timeout=.2)
 
     async def rest_seed(self):
@@ -279,6 +218,7 @@ class CalibrationEvidenceSource:
         self._baseline_frontier = _copy.deepcopy(pf)
         self._previous_frontier = _copy.deepcopy(pf)
         self._sequence = pf['sequence']
+        self._baseline_trade_ids = frozenset(self._baseline.get('trade_ids', []))
 
     async def snapshot(self):
         """Produce a self-attested wallet snapshot from the live readers."""
@@ -287,15 +227,14 @@ class CalibrationEvidenceSource:
         import asyncio, copy as _copy
 
         a, p = await asyncio.gather(
-            self.account_reader.read(),
-            self.position_reader.read(),
+            self.account_reader.read(), self.position_reader.read(),
+            return_exceptions=True,
         )
         now = self.clock()
-
-        if not a.get('available') or not p.get('available'):
+        if any(isinstance(r, BaseException) or not isinstance(r, dict)
+               or not r.get('available') for r in (a, p)):
             raise ValueError('ACCOUNT_READ_UNAVAILABLE')
-        if any(str(r.get('wallet', '')).lower() != self.account.lower()
-               for r in (a, p)):
+        if any(str(r.get('wallet', '')).lower() != self.account.lower() for r in (a, p)):
             raise ValueError('ACCOUNT_IDENTITY')
         stamps = [a.get('observed_ms'), p.get('observed_ms')]
         if any(type(t) is not int or not 0 <= self.clock() - t <= 5000
@@ -307,6 +246,8 @@ class CalibrationEvidenceSource:
         open_orders = list(a.get('open_order_ids', []))
         trade_ids = list(a.get('trade_ids', []))
         terminal_order_ids = list(a.get('terminal_order_ids', []))
+        # Compute new trades since baseline for FOREIGN_ACCOUNT_ACTIVITY check
+        new_trades = sorted(set(trade_ids) - self._baseline_trade_ids)
 
         self._sequence += 1
         inventory = {

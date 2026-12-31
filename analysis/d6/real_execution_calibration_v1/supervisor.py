@@ -62,7 +62,19 @@ async def run(coordinator,signal_source,book_source,report_directory,operator_ha
                 continue
             if c.v1['errors']:raise (c.v1.get('failures') or [RuntimeError('STRATEGY_TASK_FAILED')])[0]
             if c.ledger.stop and not c.busy:
-                reason=c.ledger.reasons[-1];break
+                reason=c.ledger.reasons[-1]
+                # A transient account timeout can coincide with ordinary expiry.
+                # Re-observe a locally flat account once before transferring unknown
+                # exposure. Never mark it reconciled without actual account evidence.
+                if (reason in ('EXPERIMENT_EXPIRED','ENTRY_ATTEMPT_LIMIT')
+                        and not c.ledger.reconciled and c.ledger.active is None
+                        and not any(c.ledger.positions.values()) and not c.v1['pending']):
+                    try:
+                        observation=await asyncio.wait_for(c.account_source.snapshot(),timeout=1)
+                        c.ledger.reconcile(observation,c.clock())
+                    except Exception as exc:
+                        capture_incident(c.ledger,exc,'FINAL_ACCOUNT_OBSERVATION')
+                break
             await sleep(.1)
     except BaseException as exc:
         capture_incident(c.ledger,exc,'SUPERVISOR')

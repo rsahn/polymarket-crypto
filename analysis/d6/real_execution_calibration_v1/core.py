@@ -80,34 +80,38 @@ class Journal:
   self.max_bytes=max_bytes;self.max_record_bytes=max_record_bytes
   self.lock=threading.RLock()
   self.path=Path(path);self.experiment_id=experiment_id;self.seq=0;self.previous='0'*64;self.bytes=0
-  self._fd=None
+  self.failed=False
+  self.path.parent.mkdir(parents=True, exist_ok=True)
+  self._fd=os.open(str(self.path), os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os, 'O_BINARY', 0), 0o600)
+  self.file=os.fdopen(self._fd, 'wb', buffering=0)
  def append(self,kind,payload):
-  with self.lock:return self._append(kind,payload)
- def _append(self,kind,payload):
-  # Journal is a log, not consensus. Never raise — external custody provides security.
-  try:
-   row={'experiment_id':self.experiment_id,'seq':self.seq,'previous':self.previous,'kind':kind,'payload':redact(payload)}
-   row['hash']=digest(row);data=(encoded(row)+'\n').encode()
-   if len(data)<=self.max_record_bytes and self.bytes+len(data)<=self.max_bytes:
-    if self._fd is None:
-     import os as _os
-     try:self._fd=_os.open(str(self.path),_os.O_WRONLY|_os.O_CREAT|_os.O_BINARY|_os.O_APPEND)
-     except OSError:pass
-    if self._fd is not None:
-     import os as _os
-     try:
-      _os.write(self._fd,data)
-      self.seq+=1;self.previous=row['hash'];self.bytes+=len(data)
-      return copy.deepcopy(row)
-     except OSError:pass
-  except BaseException:
-   pass
-  return None
+  with self.lock:
+   if self._fd is None:
+    self.failed=True
+    raise ValueError('JOURNAL_CLOSED')
+   if self.failed:raise OSError('JOURNAL_FAILED')
+   try:
+    row={'experiment_id':self.experiment_id,'seq':self.seq,'previous':self.previous,'kind':kind,'payload':redact(payload)}
+    row['hash']=digest(row);data=(encoded(row)+'\n').encode()
+    if len(data)>self.max_record_bytes or self.bytes+len(data)>self.max_bytes:
+     raise OSError('JOURNAL_QUOTA')
+    remaining=memoryview(data)
+    while remaining:
+     count=self.file.write(remaining)
+     if count<=0:raise OSError('JOURNAL_SHORT_WRITE')
+     remaining=remaining[count:]
+    self.file.flush()
+    os.fsync(self.file.fileno())
+    self.seq+=1;self.previous=row['hash'];self.bytes+=len(data)
+    return copy.deepcopy(row)
+   except BaseException:
+    self.failed=True
+    raise
  def close(self):
-  if self._fd is not None:
-   import os as _os
-   try:_os.close(self._fd)
-   except OSError:pass
+  with self.lock:
+   if self._fd is not None:
+    self.file.close()
+    self._fd=None
  @staticmethod
  def read(path):
   previous='0'*64;session=None
@@ -126,10 +130,16 @@ class CalibrationLedger:
   self.cash=self.starting_cash;self.positions={};self.orders={};self.fills={};self.shadows={};self.trades={};self.active=None;self.attempts=0;self.reconciled=False;self.stop=False;self.stop_new_entries=False;self.reasons=[];self.recovery_only=False;self.last_fill_receive_ms=0
   journal.append('INIT',{'account':account,'starting_cash':str(self.starting_cash),'version':VERSION,'max_entry':25,'max_total':100,'max_entries':4})
  def emit(self,kind,payload):
-  return self.journal.append(kind,payload)
+  try:return self.journal.append(kind,payload)
+  except BaseException as exc:
+   self.stop=True;self.stop_new_entries=True;self.reconciled=False
+   self.journal_failure=exc
+   from .incidents import capture
+   capture(self,exc,'JOURNAL_APPEND')
+   raise
  def halt(self,reason,details=None):
   self.stop=True
-  if reason not in ('MANUAL_KILL','DISK_LOW','EXPERIMENT_EXPIRED','RESIDUAL_REQUIRES_OPERATOR_HANDOFF'):self.reconciled=False
+  if reason not in ('MANUAL_KILL','DISK_LOW','EXPERIMENT_EXPIRED','ENTRY_ATTEMPT_LIMIT','RESIDUAL_REQUIRES_OPERATOR_HANDOFF'):self.reconciled=False
   self.reasons.append(reason)
   self.emit('STOP',{'reason':reason,'details':redact(details or {})})
  def seal_shadow(self,opportunity,shadow):

@@ -6,12 +6,21 @@ ONE AsyncSecureClient, ONE wallet, NO nonce conflicts.
 Usage:
     python -m analysis.d6.real_execution_calibration_v1.multi_runner
 """
+
 import asyncio, json, shutil, sys, time, os as _os, signal
 from pathlib import Path
 from decimal import Decimal
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+
+if __name__ == "__main__":
+    if "--simulate" in sys.argv or "--dry-run" in sys.argv:
+        from analysis.d6.real_execution_calibration_v1.paper_24h import main as paper_main
+        sys.argv = [sys.argv[0]] + [x for x in sys.argv[1:] if x not in ("--simulate", "--dry-run")]
+        paper_main()
+        raise SystemExit(0)
+    raise SystemExit("Live runner disabled: order fill/reconciliation audit required. Use --simulate.")
 
 from polymarket import AsyncSecureClient, ApiKeyCreds
 from polymarket.environments import PRODUCTION, _create_environment, _EnvironmentConfig
@@ -49,34 +58,6 @@ DIRECTORY = Path("D:/polymarket-real-calibration/live")
 import tempfile as _tf
 CUSTODY_JOURNAL_PATH = Path(_tf.gettempdir()) / f"polymarket_d6_custody_multi_{_os.getpid()}.jsonl"
 
-# --- Kill any existing run016x bots ---
-def _kill_existing():
-    """Kill any old python processes running live_runner or earlier multi bots."""
-    import subprocess
-    try:
-        # Use wmic to find python processes with matching command lines
-        result = subprocess.run(
-            ['wmic', 'process', 'where', 'name="python.exe"', 'get', 'ProcessId,CommandLine', '/format:csv'],
-            capture_output=True, text=True, timeout=10
-        )
-        for line in result.stdout.split('\n'):
-            if 'live_runner' in line or 'multi_runner' in line:
-                parts = line.strip().split(',')
-                if len(parts) >= 2:
-                    try:
-                        pid = int(parts[-1])
-                        if pid != _os.getpid():
-                            _os.system(f'taskkill /F /PID {pid} >nul 2>&1')
-                            print(f"Killed old bot PID {pid}")
-                    except (ValueError, OSError):
-                        pass
-    except Exception as e:
-        print(f"Kill check (non-fatal): {e}")
-    print()
-
-_kill_existing()
-
-# --- PATCHED ENVIRONNEMENT ---
 _PRODUCTION_CONFIG = PRODUCTION._config
 PATCHED_ENV = _create_environment(
     name="production",
@@ -331,7 +312,7 @@ async def main():
     )
     
     # MultiCalibrationLedger (supports concurrent tokens)
-    ledger = MultiCalibrationLedger(journal, ACCOUNT, "109.16")
+    ledger = MultiCalibrationLedger(journal, ACCOUNT, "50.00")
     
     def fault(reason):
         ledger.stop = True
@@ -480,7 +461,7 @@ async def main():
     print("\n" + "=" * 60)
     print("  MULTI-CRYPTO ENGINE  —  LIVE")
     print(f"  {len(slots)} markets · {[s.key for s in slots]}")
-    print(f"  Cash: ${ledger.cash} · Max/trade: $25 · Max concurrent: 4")
+    print(f"  Cash: ${ledger.cash} · Max/trade: $8 · Max concurrent: 2")
     print("=" * 60 + "\n")
 
     try:
@@ -499,7 +480,7 @@ async def main():
 if __name__ == "__main__":
     import sys
     if "--simulate" in sys.argv or "--dry-run" in sys.argv:
-        STARTING_CASH = Decimal("100.00")
+        STARTING_CASH = Decimal("1000.00")
         print("=" * 60)
         print("  *** SIMULATION MODE ***")
         print(f"  Starting capital: ${STARTING_CASH}")
@@ -548,6 +529,8 @@ if __name__ == "__main__":
             multi.simulate = True
             multi.simulator = simulator
             multi.total_cash = STARTING_CASH
+            multi.max_per_market = Decimal("250")
+            multi.max_concurrent = 5
             for s in slots:
                 multi.add_slot(s)
 
@@ -598,7 +581,7 @@ if __name__ == "__main__":
             print("\n" + "=" * 60)
             print("  *** SIMULATION RUNNING ***")
             print(f"  {len(slots)} markets · {[s.key for s in slots]}")
-            print(f"  Capital: ${STARTING_CASH} · Max/trade: $25 · Max concurrent: 4")
+            print(f"  Capital: ${STARTING_CASH} · Max/trade: $250 · Max concurrent: 5")
             print("  Detecting signals -> buying at fair price -> holding to resolution")
             print("  PnL calculated when markets resolve via gamma-api")
             print("=" * 60 + "\n")

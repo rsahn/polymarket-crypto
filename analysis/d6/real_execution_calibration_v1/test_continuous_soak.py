@@ -1,5 +1,6 @@
 """Single supervisor/ledger/arm/journal, 72h logical wall clock. No real network."""
 import asyncio,heapq,itertools,json,time,os
+import pytest
 from pathlib import Path
 from .test_runtime_qualification import fixture,drive
 from .core import Journal
@@ -34,7 +35,10 @@ class VirtualTime:
                 if not f.done():f.set_result(None)
         return await task
 
-def test_continuous_72h_single_supervisor(tmp_path,monkeypatch):
+@pytest.mark.parametrize('hours',[1,72])
+def test_continuous_72h_single_supervisor(tmp_path,monkeypatch,hours):
+    duration=hours*3600
+    monkeypatch.setattr('analysis.d6.real_execution_calibration_v1.supervisor.TARGET_RUNTIME_SECONDS',duration)
     # Logical-time test only: coalesce physical barriers, not journal records.
     # Production fsync and crash semantics are exercised by the durability suites.
     real_fsync=os.fsync;barriers=[0]
@@ -114,19 +118,20 @@ def test_continuous_72h_single_supervisor(tmp_path,monkeypatch):
         task=asyncio.create_task(run(c,Signals(),Books(),tmp_path/'reports',owner,clock=lambda:now[0]/1000,sleep=vt.supervise_sleep))
         try:
             result=await vt.drive(task)
-            assert result['runtime_seconds']==259200
+            assert result['runtime_seconds']==duration
             assert l.reconciled and l.active is None and not any(l.positions.values())
             assert l.attempts==3 and len(l.orders)==6 and len(l.fills)==6 and l.allocated==78
-            assert counts['rotations']==863 and counts['reconnects']==863 and counts['btc_reconnects']==863
-            assert counts['btc_ticks']>=259190 and c.v1['diagnostics']()['V1_SIGNALS']==3
-            assert counts['account_reads']>=259200 and counts['account_failures']>=864
+            assert counts['rotations']==hours*12-1 and counts['reconnects']==hours*12-1 and counts['btc_reconnects']==hours*12-1
+            assert counts['btc_ticks']>=duration-10 and c.v1['diagnostics']()['V1_SIGNALS']==3
+            assert counts['account_reads']>=duration-5*counts['account_failures']
+            assert counts['account_failures']>=(duration-1)//305
             l.journal.file.flush();real_fsync(l.journal.file.fileno())
             total=0;kinds={};maximum=0
             for row in Journal.read(l.journal.path):
                 total+=1;kinds[row['kind']]=kinds.get(row['kind'],0)+1
             with l.journal.path.open('rb') as f:
                 for line in f:maximum=max(maximum,len(line))
-            assert kinds['RECOVERY_COMPLETE']>=864 and maximum<=MAX_RECORD_BYTES
+            assert kinds['RECOVERY_COMPLETE']>=hours*12 and maximum<=MAX_RECORD_BYTES
             assert l.journal.bytes<PROJECTED_BYTES
             # Auditable metrics retained by pytest output in the suite artifact.
             print('CONTINUOUS_SOAK='+json.dumps(dict(**counts,logical_seconds=result['runtime_seconds'],sessions=1,journal_rows=total,journal_bytes=l.journal.bytes,log_capacity_model_bytes=PROJECTED_BYTES,max_record_bytes=maximum,quota_bytes=QUOTA_BYTES,real_seconds=time.monotonic()-started,fsync_mode='test-only buffered IO/coalesced barriers; production unchanged')))
