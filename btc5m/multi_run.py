@@ -27,6 +27,7 @@ MIN_EDGE = 0.05
 SIGMA_FLOOR = 8e-5
 MAX_TWAP_AGE = 30.0
 MAX_OPEN = 5
+MAX_SIDE_FILLS = 2
 DAILY_LOSS_LIMIT = 75.0
 START_CASH = 1000.0
 RULE = {
@@ -34,10 +35,11 @@ RULE = {
     'min_ask': MIN_ASK, 'min_prob': MIN_PROB, 'eth_min_prob': ETH_MIN_PROB,
     'min_edge': MIN_EDGE, 'stake': STAKE,
     'daily_loss_limit': DAILY_LOSS_LIMIT, 'lead_fade_bps': LEAD_FADE_BPS,
-    'lead_fade_lookback': LEAD_FADE_LOOKBACK,
+    'lead_fade_lookback': LEAD_FADE_LOOKBACK, 'max_side_fills': MAX_SIDE_FILLS,
 }
 
 _markets = {}
+_fill_lock = threading.Lock()
 
 
 def slug_of(symbol, slot):
@@ -119,6 +121,13 @@ def min_prob_for(symbol):
     return ETH_MIN_PROB if symbol == 'ETH' else MIN_PROB
 
 
+def side_fills_in_slot(state, slot, side):
+    return sum(
+        1 for position in state.get('open') or []
+        if position.get('slot') == slot and position.get('side') == side
+    )
+
+
 def allow_entry(state, stake):
     if state.get('halted'):
         return False, 'HALTED'
@@ -195,29 +204,33 @@ def process(symbol, slot, now, state, directory, opens):
     if edge < MIN_EDGE:
         row['reason'] = 'EDGE'
         return row
-    ok, reason = allow_entry(state, STAKE)
-    if not ok:
-        row['reason'] = reason
-        return row
-    fill = trader.paper_fill(book, STAKE, int(now * 1000), rate, MAX_ASK)
-    if fill is None:
-        row['reason'] = 'NO_FILL'
-        return row
-    position = {
-        'crypto': symbol, 'slug': slug, 'slot': slot, 'side': side,
-        'shares': fill['shares'], 'cost': fill['cost'], 'fees': fill['fees'],
-        'entry_price': fill['entry_price'], 'ask': ask, 'prob': prob, 'edge': edge,
-        'lead_bps': obs['lead_bps'], 'lead_fade_60': fade, 'fee_rate': rate, 'opened': now,
-    }
-    state['cash'] -= fill['cost']
-    state['fills'] += 1
-    state['seen'].append(key)
-    state['open'].append(position)
-    append_event(directory, {
-        'kind': 'FILL', 'crypto': symbol, 'slug': slug, 'side': side,
-        'ask': ask, 'prob': prob, 'edge': edge, 'lead_bps': obs['lead_bps'],
-        'lead_fade_60': fade, **fill,
-    })
+    with _fill_lock:
+        if side_fills_in_slot(state, slot, side) >= MAX_SIDE_FILLS:
+            row['reason'] = 'SIDE_CAP'
+            return row
+        ok, reason = allow_entry(state, STAKE)
+        if not ok:
+            row['reason'] = reason
+            return row
+        fill = trader.paper_fill(book, STAKE, int(now * 1000), rate, MAX_ASK)
+        if fill is None:
+            row['reason'] = 'NO_FILL'
+            return row
+        position = {
+            'crypto': symbol, 'slug': slug, 'slot': slot, 'side': side,
+            'shares': fill['shares'], 'cost': fill['cost'], 'fees': fill['fees'],
+            'entry_price': fill['entry_price'], 'ask': ask, 'prob': prob, 'edge': edge,
+            'lead_bps': obs['lead_bps'], 'lead_fade_60': fade, 'fee_rate': rate, 'opened': now,
+        }
+        state['cash'] -= fill['cost']
+        state['fills'] += 1
+        state['seen'].append(key)
+        state['open'].append(position)
+        append_event(directory, {
+            'kind': 'FILL', 'crypto': symbol, 'slug': slug, 'side': side,
+            'ask': ask, 'prob': prob, 'edge': edge, 'lead_bps': obs['lead_bps'],
+            'lead_fade_60': fade, **fill,
+        })
     row['reason'] = 'FILLED'
     return row
 

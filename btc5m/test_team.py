@@ -120,5 +120,19 @@ class EthProbTests(unittest.TestCase):
         self.assertEqual(multi_run.SYMBOLS, ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC'))
 
 
+class SideCapTests(unittest.TestCase):
+    def test_third_same_side_fill_in_slot_is_blocked(self):
+        state = {'open': [
+            {'slot': 100, 'side': 'Up'},
+            {'slot': 100, 'side': 'Up'},
+            {'slot': 100, 'side': 'Down'},
+            {'slot': 200, 'side': 'Up'},
+        ]}
+        self.assertEqual(multi_run.MAX_SIDE_FILLS, 2)
+        self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Up'), 2)
+        self.assertLess(multi_run.side_fills_in_slot(state, 100, 'Down'), 2)
+        self.assertLess(multi_run.side_fills_in_slot(state, 200, 'Up'), 2)
+
+
 if __name__ == '__main__':
     unittest.main()
