@@ -121,17 +121,16 @@ class EthProbTests(unittest.TestCase):
 
 
 class SideCapTests(unittest.TestCase):
-    def test_third_same_side_fill_in_slot_is_blocked(self):
+    def test_second_same_side_fill_in_slot_is_blocked(self):
         state = {'open': [
-            {'slot': 100, 'side': 'Up'},
             {'slot': 100, 'side': 'Up'},
             {'slot': 100, 'side': 'Down'},
             {'slot': 200, 'side': 'Up'},
         ]}
-        self.assertEqual(multi_run.MAX_SIDE_FILLS, 2)
-        self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Up'), 2)
-        self.assertLess(multi_run.side_fills_in_slot(state, 100, 'Down'), 2)
-        self.assertLess(multi_run.side_fills_in_slot(state, 200, 'Up'), 2)
+        self.assertEqual(multi_run.MAX_SIDE_FILLS, 1)
+        self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Up'), 1)
+        self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Down'), 1)
+        self.assertEqual(multi_run.side_fills_in_slot(state, 200, 'Down'), 0)
 
 
 if __name__ == '__main__':
