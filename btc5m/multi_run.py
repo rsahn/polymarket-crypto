@@ -1,4 +1,4 @@
-"""Paper runner for the crypto lead rule: age >= 120 s, lead >= 8 bp, ask <= 0.80, 15 $ stake."""
+"""Paper runner for the crypto lead rule: age >= 120 s, lead >= 8 bp, ask <= 0.70, 15 $ stake."""
 import argparse
 import json
 import threading
@@ -19,7 +19,7 @@ REMAIN_MIN = 8.0
 LEAD_BPS = 8.0
 LEAD_FADE_BPS = 2.5
 LEAD_FADE_LOOKBACK = 60.0
-MAX_ASK = 0.80
+MAX_ASK = 0.70
 MIN_ASK = 0.05
 MIN_PROB = 0.70
 ETH_MIN_PROB = 0.93

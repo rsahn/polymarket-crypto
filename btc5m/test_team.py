@@ -128,6 +128,7 @@ class SideCapTests(unittest.TestCase):
             {'slot': 200, 'side': 'Up'},
         ]}
         self.assertEqual(multi_run.MAX_SIDE_FILLS, 1)
+        self.assertEqual(multi_run.MAX_ASK, 0.70)
         self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Up'), 1)
         self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Down'), 1)
         self.assertEqual(multi_run.side_fills_in_slot(state, 200, 'Down'), 0)
