@@ -113,11 +113,12 @@ class EthProbTests(unittest.TestCase):
         self.assertEqual(multi_run.ETH_MIN_PROB, 0.93)
 
     def test_other_cryptos_keep_seventy(self):
-        for symbol in ('BTC', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC'):
+        for symbol in ('BTC', 'SOL', 'XRP', 'DOGE', 'HYPE', 'ZEC'):
             self.assertEqual(multi_run.min_prob_for(symbol), 0.70)
         self.assertEqual(multi_run.MIN_PROB, 0.70)
         self.assertEqual(multi_run.LEAD_FADE_BPS, 2.5)
-        self.assertEqual(multi_run.SYMBOLS, ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC'))
+        self.assertEqual(multi_run.SYMBOLS, ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'HYPE', 'ZEC'))
+        self.assertNotIn('BNB', multi_run.SYMBOLS)
 
 
 class SideCapTests(unittest.TestCase):
