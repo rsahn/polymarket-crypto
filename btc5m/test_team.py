@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from btc5m import risk, scout, trader
+from btc5m import multi_run, risk, scout, trader
 
 
 class ScoutTests(unittest.TestCase):
@@ -81,6 +81,30 @@ class RiskTests(unittest.TestCase):
         state['daily_pnl']['2026-12-26'] = -1.0
         ok, _ = risk.live_gate(state)
         self.assertFalse(ok)
+
+
+class LeadFadeTests(unittest.TestCase):
+    def test_skips_when_signed_lead_fades_by_two_point_five(self):
+        beat = 100.0
+        now = 180.0
+        points = [(now - 60.0, 100.12), (now, 100.09)]
+        fade = multi_run.signed_lead_fade(points, beat, now, 'Up')
+        self.assertGreaterEqual(fade, 2.5)
+        self.assertEqual(multi_run.LEAD_FADE_BPS, 2.5)
+
+    def test_keeps_entry_when_lead_is_stable(self):
+        beat = 100.0
+        now = 180.0
+        points = [(now - 60.0, 100.10), (now, 100.10)]
+        fade = multi_run.signed_lead_fade(points, beat, now, 'Up')
+        self.assertLess(fade, 2.5)
+
+    def test_down_side_uses_signed_lead(self):
+        beat = 100.0
+        now = 180.0
+        points = [(now - 60.0, 99.88), (now, 99.91)]
+        fade = multi_run.signed_lead_fade(points, beat, now, 'Down')
+        self.assertGreaterEqual(fade, 2.5)
 
 
 if __name__ == '__main__':
