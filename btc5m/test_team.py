@@ -122,17 +122,14 @@ class EthProbTests(unittest.TestCase):
 
 
 class SideCapTests(unittest.TestCase):
-    def test_second_same_side_fill_in_slot_is_blocked(self):
-        state = {'open': [
-            {'slot': 100, 'side': 'Up'},
-            {'slot': 100, 'side': 'Down'},
-            {'slot': 200, 'side': 'Up'},
-        ]}
-        self.assertEqual(multi_run.MAX_SIDE_FILLS, 1)
+    def test_same_side_cap_is_removed(self):
+        self.assertFalse(hasattr(multi_run, 'MAX_SIDE_FILLS'))
+        self.assertNotIn('max_side_fills', multi_run.RULE)
+        self.assertEqual(multi_run.MAX_OPEN, 7)
         self.assertEqual(multi_run.MAX_ASK, 0.70)
-        self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Up'), 1)
-        self.assertGreaterEqual(multi_run.side_fills_in_slot(state, 100, 'Down'), 1)
-        self.assertEqual(multi_run.side_fills_in_slot(state, 200, 'Down'), 0)
+        self.assertEqual(multi_run.STAKE, 15.0)
+        self.assertEqual(multi_run.ETH_MIN_PROB, 0.93)
+        self.assertEqual(multi_run.LEAD_FADE_BPS, 2.5)
 
 
 if __name__ == '__main__':

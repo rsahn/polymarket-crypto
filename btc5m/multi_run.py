@@ -26,8 +26,7 @@ ETH_MIN_PROB = 0.93
 MIN_EDGE = 0.05
 SIGMA_FLOOR = 8e-5
 MAX_TWAP_AGE = 30.0
-MAX_OPEN = 5
-MAX_SIDE_FILLS = 1
+MAX_OPEN = 7
 DAILY_LOSS_LIMIT = 75.0
 START_CASH = 1000.0
 RULE = {
@@ -35,7 +34,7 @@ RULE = {
     'min_ask': MIN_ASK, 'min_prob': MIN_PROB, 'eth_min_prob': ETH_MIN_PROB,
     'min_edge': MIN_EDGE, 'stake': STAKE,
     'daily_loss_limit': DAILY_LOSS_LIMIT, 'lead_fade_bps': LEAD_FADE_BPS,
-    'lead_fade_lookback': LEAD_FADE_LOOKBACK, 'max_side_fills': MAX_SIDE_FILLS,
+    'lead_fade_lookback': LEAD_FADE_LOOKBACK,
 }
 
 _markets = {}
@@ -121,13 +120,6 @@ def min_prob_for(symbol):
     return ETH_MIN_PROB if symbol == 'ETH' else MIN_PROB
 
 
-def side_fills_in_slot(state, slot, side):
-    return sum(
-        1 for position in state.get('open') or []
-        if position.get('slot') == slot and position.get('side') == side
-    )
-
-
 def allow_entry(state, stake):
     if state.get('halted'):
         return False, 'HALTED'
@@ -205,9 +197,6 @@ def process(symbol, slot, now, state, directory, opens):
         row['reason'] = 'EDGE'
         return row
     with _fill_lock:
-        if side_fills_in_slot(state, slot, side) >= MAX_SIDE_FILLS:
-            row['reason'] = 'SIDE_CAP'
-            return row
         ok, reason = allow_entry(state, STAKE)
         if not ok:
             row['reason'] = reason
