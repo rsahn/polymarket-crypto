@@ -22,6 +22,7 @@ LEAD_FADE_LOOKBACK = 60.0
 MAX_ASK = 0.80
 MIN_ASK = 0.05
 MIN_PROB = 0.70
+ETH_MIN_PROB = 0.93
 MIN_EDGE = 0.05
 SIGMA_FLOOR = 8e-5
 MAX_TWAP_AGE = 30.0
@@ -30,7 +31,8 @@ DAILY_LOSS_LIMIT = 75.0
 START_CASH = 1000.0
 RULE = {
     'age_min': AGE_MIN, 'remain_min': REMAIN_MIN, 'lead_bps': LEAD_BPS, 'max_ask': MAX_ASK,
-    'min_ask': MIN_ASK, 'min_prob': MIN_PROB, 'min_edge': MIN_EDGE, 'stake': STAKE,
+    'min_ask': MIN_ASK, 'min_prob': MIN_PROB, 'eth_min_prob': ETH_MIN_PROB,
+    'min_edge': MIN_EDGE, 'stake': STAKE,
     'daily_loss_limit': DAILY_LOSS_LIMIT, 'lead_fade_bps': LEAD_FADE_BPS,
     'lead_fade_lookback': LEAD_FADE_LOOKBACK,
 }
@@ -113,6 +115,10 @@ def signed_lead_fade(points, beat, now, side, lookback=LEAD_FADE_LOOKBACK):
     return sign * lead_then - sign * lead_now
 
 
+def min_prob_for(symbol):
+    return ETH_MIN_PROB if symbol == 'ETH' else MIN_PROB
+
+
 def allow_entry(state, stake):
     if state.get('halted'):
         return False, 'HALTED'
@@ -166,7 +172,7 @@ def process(symbol, slot, now, state, directory, opens):
     if fade is not None and fade >= LEAD_FADE_BPS:
         row['reason'] = 'LEAD_FADE'
         return row
-    if prob < MIN_PROB:
+    if prob < min_prob_for(symbol):
         row['reason'] = 'PROB'
         return row
     market_row = market(symbol, slot)

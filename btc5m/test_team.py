@@ -107,5 +107,17 @@ class LeadFadeTests(unittest.TestCase):
         self.assertGreaterEqual(fade, 2.5)
 
 
+class EthProbTests(unittest.TestCase):
+    def test_eth_requires_ninety_three(self):
+        self.assertEqual(multi_run.min_prob_for('ETH'), 0.93)
+        self.assertEqual(multi_run.ETH_MIN_PROB, 0.93)
+
+    def test_other_cryptos_keep_seventy(self):
+        for symbol in ('BTC', 'SOL', 'XRP', 'DOGE'):
+            self.assertEqual(multi_run.min_prob_for(symbol), 0.70)
+        self.assertEqual(multi_run.MIN_PROB, 0.70)
+        self.assertEqual(multi_run.LEAD_FADE_BPS, 2.5)
+
+
 if __name__ == '__main__':
     unittest.main()
