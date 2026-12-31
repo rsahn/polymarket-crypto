@@ -1,4 +1,4 @@
-"""Paper runner for the five-crypto lead rule: age >= 120 s, lead >= 8 bp, ask <= 0.80, 15 $ stake."""
+"""Paper runner for the crypto lead rule: age >= 120 s, lead >= 8 bp, ask <= 0.80, 15 $ stake."""
 import argparse
 import json
 import threading
@@ -12,7 +12,7 @@ from . import feeds, scout, trader
 from .run import append_event, atomic
 from .web import serve
 
-SYMBOLS = ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE')
+SYMBOLS = ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC')
 STAKE = 15.0
 AGE_MIN = 120.0
 REMAIN_MIN = 8.0
