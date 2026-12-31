@@ -169,6 +169,8 @@
     }
     .loss-card p { margin: 8px 0 0; color: #f3d7d7; }
     .loss-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .panel.gain { border-color: #2b5a43; box-shadow: inset 0 0 0 1px rgba(61,204,138,0.08); }
+    .panel.gain td.why { white-space: normal; min-width: 280px; color: #d7f3e6; }
     @media (max-width: 1100px) {
       .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .split, .window { grid-template-columns: 1fr; }
@@ -226,6 +228,26 @@
         <p class="hint">Chaque crypto refusée, avec la raison et l’écart au seuil.</p>
         <div class="stack" id="skipList"></div>
       </article>
+    </section>
+    <section class="panel gain">
+      <h2>Gains <span class="count" id="gainCount">0</span></h2>
+      <p class="hint" id="gainHint">Chaque ticket réglé gagnant, avec les faits du journal et du règlement.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Crypto</th>
+              <th>Camp</th>
+              <th>Heure</th>
+              <th>Ask</th>
+              <th>Proba modèle</th>
+              <th>PnL</th>
+              <th>Pourquoi</th>
+            </tr>
+          </thead>
+          <tbody id="gainRows"></tbody>
+        </table>
+      </div>
     </section>
     <section class="panel loss">
       <h2>Pertes <span class="count" id="lossCount">0</span></h2>
@@ -292,6 +314,47 @@
           ". Une perte de " + money(Math.abs(settle.pnl)) + " efface plusieurs gains.");
       }
       return lines.join(" ");
+    }
+    function explainWin(fill, settle) {
+      const side = settle.side || (fill && fill.side) || "—";
+      const ask = fill && fill.ask;
+      const prob = fill && fill.prob;
+      const cost = settle.cost != null ? settle.cost : (fill && fill.cost);
+      const payout = settle.payout;
+      const shares = settle.shares != null ? settle.shares : (fill && fill.shares);
+      const winner = settle.winner;
+      const lines = [];
+      lines.push("On a acheté " + (settle.crypto || "") + " " + side +
+        (ask == null ? "" : " à " + num(ask, 3)) +
+        (cost == null ? "." : ", pour " + money(cost) + "."));
+      if (winner) {
+        lines.push("Le règlement a donné " + winner +
+          (side && winner === side ? ", le même camp que l’achat." : "."));
+      }
+      if (shares != null && payout != null) {
+        lines.push("Les " + Number(shares).toFixed(2) + " parts ont payé " + money(payout) + ".");
+      }
+      if (payout != null && cost != null && settle.pnl != null) {
+        lines.push("Le gain est le paiement moins la mise: " + money(payout) +
+          " − " + money(cost) + " = " + money(settle.pnl) + ".");
+      } else if (settle.pnl != null) {
+        lines.push("PnL réglé: " + money(settle.pnl) + ".");
+      }
+      if (prob != null) {
+        lines.push("Le modèle donnait " + (Number(prob) * 100).toFixed(1) + " % à " + side + ".");
+      }
+      return lines.join(" ");
+    }
+    function gainsFrom(events) {
+      const fills = {};
+      const gains = [];
+      events.forEach(e => {
+        if (e.kind === "FILL" && e.slug) fills[e.slug + ":" + (e.side || "")] = e;
+        if (e.kind === "SETTLE" && e.pnl != null && e.pnl > 0) {
+          gains.push({ settle: e, fill: fills[e.slug + ":" + (e.side || "")] || null });
+        }
+      });
+      return gains.reverse();
     }
     function lossesFrom(events) {
       const fills = {};
@@ -382,6 +445,29 @@
       document.getElementById("skipList").innerHTML = skips.length
         ? skips.map(r => coinHtml(r, rule)).join("")
         : `<div class="empty">Toutes les cryptos lues sont en position ou viennent d’acheter.</div>`;
+
+      const gains = gainsFrom(events);
+      const gainSum = gains.reduce((sum, item) => sum + Number(item.settle.pnl || 0), 0);
+      document.getElementById("gainCount").textContent =
+        gains.length + (gains.length ? " · " + money(gainSum) : "");
+      document.getElementById("gainHint").textContent = gains.length
+        ? "Chaque gain réglé, avec crypto, camp, heure, ask, probabilité du modèle et les faits du règlement."
+        : "Aucun gain réglé pour l'instant.";
+      document.getElementById("gainRows").innerHTML = gains.length
+        ? gains.map(item => {
+            const s = item.settle;
+            const f = item.fill || {};
+            return `<tr>
+              <td>${s.crypto || "—"}</td>
+              <td class="${s.side === "Down" ? "down" : "up"}">${s.side || "—"}</td>
+              <td>${when(s.at)}</td>
+              <td>${num(f.ask, 3)}</td>
+              <td>${pct(f.prob)}</td>
+              <td class="up">${money(s.pnl)}</td>
+              <td class="why">${explainWin(item.fill, s)}</td>
+            </tr>`;
+          }).join("")
+        : `<tr><td colspan="7" class="meta">Pas encore de gain sur ce run.</td></tr>`;
 
       const losses = lossesFrom(events);
       const lossSum = losses.reduce((sum, item) => sum + Number(item.settle.pnl || 0), 0);
