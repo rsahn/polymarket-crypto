@@ -1,4 +1,4 @@
-"""Paper runner for the five-crypto lead rule: age >= 120 s, lead >= 8 bp, ask <= 0.80, 15 $ stake."""
+"""Paper runner for the crypto lead rule: age >= 120 s, lead >= 8 bp, ask <= 0.70, 15 $ stake."""
 import argparse
 import json
 import threading
@@ -12,27 +12,33 @@ from . import feeds, scout, trader
 from .run import append_event, atomic
 from .web import serve
 
-SYMBOLS = ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE')
+SYMBOLS = ('BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'HYPE', 'ZEC')
 STAKE = 15.0
 AGE_MIN = 120.0
 REMAIN_MIN = 8.0
 LEAD_BPS = 8.0
-MAX_ASK = 0.80
+LEAD_FADE_BPS = 2.5
+LEAD_FADE_LOOKBACK = 60.0
+MAX_ASK = 0.70
 MIN_ASK = 0.05
 MIN_PROB = 0.70
+ETH_MIN_PROB = 0.93
 MIN_EDGE = 0.05
 SIGMA_FLOOR = 8e-5
 MAX_TWAP_AGE = 30.0
-MAX_OPEN = 5
+MAX_OPEN = 7
 DAILY_LOSS_LIMIT = 75.0
 START_CASH = 1000.0
 RULE = {
     'age_min': AGE_MIN, 'remain_min': REMAIN_MIN, 'lead_bps': LEAD_BPS, 'max_ask': MAX_ASK,
-    'min_ask': MIN_ASK, 'min_prob': MIN_PROB, 'min_edge': MIN_EDGE, 'stake': STAKE,
-    'daily_loss_limit': DAILY_LOSS_LIMIT,
+    'min_ask': MIN_ASK, 'min_prob': MIN_PROB, 'eth_min_prob': ETH_MIN_PROB,
+    'min_edge': MIN_EDGE, 'stake': STAKE,
+    'daily_loss_limit': DAILY_LOSS_LIMIT, 'lead_fade_bps': LEAD_FADE_BPS,
+    'lead_fade_lookback': LEAD_FADE_LOOKBACK,
 }
 
 _markets = {}
+_fill_lock = threading.Lock()
 
 
 def slug_of(symbol, slot):
@@ -93,6 +99,27 @@ def market(symbol, slot):
     return rows[0]
 
 
+def lead_at(points, beat, at):
+    past = [point for point in points if point[0] <= at]
+    if not past or not beat:
+        return None
+    return (past[-1][1] / beat - 1.0) * 10000.0
+
+
+def signed_lead_fade(points, beat, now, side, lookback=LEAD_FADE_LOOKBACK):
+    """Fade of the signed Chainlink lead over the lookback, using prints at or before now."""
+    lead_now = lead_at(points, beat, now)
+    lead_then = lead_at(points, beat, now - lookback)
+    if lead_now is None or lead_then is None:
+        return None
+    sign = 1.0 if side == 'Up' else -1.0
+    return sign * lead_then - sign * lead_now
+
+
+def min_prob_for(symbol):
+    return ETH_MIN_PROB if symbol == 'ETH' else MIN_PROB
+
+
 def allow_entry(state, stake):
     if state.get('halted'):
         return False, 'HALTED'
@@ -141,7 +168,12 @@ def process(symbol, slot, now, state, directory, opens):
     side = 'Up' if obs['lead_bps'] > 0 else 'Down'
     prob = obs['p_up'] if side == 'Up' else obs['p_down']
     row['side'] = side
-    if prob < MIN_PROB:
+    fade = signed_lead_fade(faults, beat, now, side)
+    row['lead_fade_60'] = fade
+    if fade is not None and fade >= LEAD_FADE_BPS:
+        row['reason'] = 'LEAD_FADE'
+        return row
+    if prob < min_prob_for(symbol):
         row['reason'] = 'PROB'
         return row
     market_row = market(symbol, slot)
@@ -164,28 +196,30 @@ def process(symbol, slot, now, state, directory, opens):
     if edge < MIN_EDGE:
         row['reason'] = 'EDGE'
         return row
-    ok, reason = allow_entry(state, STAKE)
-    if not ok:
-        row['reason'] = reason
-        return row
-    fill = trader.paper_fill(book, STAKE, int(now * 1000), rate, MAX_ASK)
-    if fill is None:
-        row['reason'] = 'NO_FILL'
-        return row
-    position = {
-        'crypto': symbol, 'slug': slug, 'slot': slot, 'side': side,
-        'shares': fill['shares'], 'cost': fill['cost'], 'fees': fill['fees'],
-        'entry_price': fill['entry_price'], 'ask': ask, 'prob': prob, 'edge': edge,
-        'lead_bps': obs['lead_bps'], 'fee_rate': rate, 'opened': now,
-    }
-    state['cash'] -= fill['cost']
-    state['fills'] += 1
-    state['seen'].append(key)
-    state['open'].append(position)
-    append_event(directory, {
-        'kind': 'FILL', 'crypto': symbol, 'slug': slug, 'side': side,
-        'ask': ask, 'prob': prob, 'edge': edge, **fill,
-    })
+    with _fill_lock:
+        ok, reason = allow_entry(state, STAKE)
+        if not ok:
+            row['reason'] = reason
+            return row
+        fill = trader.paper_fill(book, STAKE, int(now * 1000), rate, MAX_ASK)
+        if fill is None:
+            row['reason'] = 'NO_FILL'
+            return row
+        position = {
+            'crypto': symbol, 'slug': slug, 'slot': slot, 'side': side,
+            'shares': fill['shares'], 'cost': fill['cost'], 'fees': fill['fees'],
+            'entry_price': fill['entry_price'], 'ask': ask, 'prob': prob, 'edge': edge,
+            'lead_bps': obs['lead_bps'], 'lead_fade_60': fade, 'fee_rate': rate, 'opened': now,
+        }
+        state['cash'] -= fill['cost']
+        state['fills'] += 1
+        state['seen'].append(key)
+        state['open'].append(position)
+        append_event(directory, {
+            'kind': 'FILL', 'crypto': symbol, 'slug': slug, 'side': side,
+            'ask': ask, 'prob': prob, 'edge': edge, 'lead_bps': obs['lead_bps'],
+            'lead_fade_60': fade, **fill,
+        })
     row['reason'] = 'FILLED'
     return row
 
